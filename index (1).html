@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AC Generator 3D Simulator (Rotor Magnet, Stator Kumparan)</title>
+<style>
+  :root {
+    --bg: #0b132b;
+    --card: #1c2541;
+    --panel: #111d3a;
+    --text: #f8f9fa;
+    --muted: #adb5bd;
+    --yellow: #ffb703;
+    --blue: #4ea8de;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 14px; }
+  h1 { font-size: 1.25rem; margin: 0 0 4px 0; }
+  .subtitle { font-size: 0.82rem; color: #90e0ef; margin-bottom: 4px; }
+  .formula { color: var(--yellow); font-weight: 600; font-size: 0.92rem; margin-bottom: 10px; }
+  #scene3d { width: 100%; height: 270px; background: var(--panel); border-radius: 12px; overflow: hidden; margin-bottom: 12px; position: relative; }
+  .hint3d { position: absolute; right: 10px; bottom: 8px; font-size: 0.72rem; color: rgba(255,255,255,0.65); pointer-events: none; }
+  .bulb-badge { position: absolute; left: 10px; top: 8px; font-size: 0.75rem; background: rgba(11,19,43,0.78); padding: 4px 8px; border-radius: 8px; color: #ffd166; pointer-events: none; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .metric-box { background: var(--card); padding: 10px; border-radius: 10px; text-align: center; }
+  .metric-label { font-size: 0.75rem; color: var(--muted); }
+  .metric-val { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
+  #waveCanvas { width: 100%; height: 175px; background: var(--panel); border-radius: 12px; display: block; margin-bottom: 12px; }
+  .controls { display: flex; gap: 8px; margin-bottom: 10px; }
+  .speed-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  button {
+    flex: 1; padding: 10px; border: none; border-radius: 10px; font-weight: 700;
+    background: var(--blue); color: #081024; cursor: pointer; font-size: 0.9rem;
+  }
+  button.secondary { background: var(--card); color: var(--text); border: 1px solid #3a506b; }
+  .speed-btn { padding: 8px 6px; font-size: 0.85rem; background: var(--card); color: var(--text); border: 1px solid #3a506b; }
+  .speed-btn.active { background: var(--yellow); color: #081024; border-color: var(--yellow); }
+  .slider-group { background: var(--card); padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; }
+  .slider-header { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 6px; }
+  input[type=range] { width: 100%; accent-color: var(--yellow); }
+  .note { background: var(--card); padding: 12px; border-radius: 10px; font-size: 0.88rem; line-height: 1.45; color: #e0fbfc; border-left: 4px solid var(--yellow); }
+</style>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+</head>
+<body>
+  <h1>AC Generator 3D Simulator</h1>
+  <div class="subtitle">Konfigurasi: <b>Rotor = Magnet (N–S)</b> &bull; <b>Stator = Kumparan Diam</b></div>
+  <div class="formula">e = -N dΦ/dt = NBAω sin θ &nbsp;|&nbsp; Φ = BA cos θ</div>
+
+  <div id="scene3d">
+    <div class="bulb-badge" id="bulbBadge">Lampu: Padam (0%) | Posisi: Tegak Lurus Stator</div>
+    <div class="hint3d">Usap 1 jari untuk memutar sudut kamera 3D</div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric-box">
+      <div class="metric-label">Sudut (θ)</div>
+      <div class="metric-val" id="valAngle">0°</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Fluks (Φ)</div>
+      <div class="metric-val" style="color:var(--blue)" id="valFlux">+0.020 Wb</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">GGL / EMF (e)</div>
+      <div class="metric-val" style="color:var(--yellow)" id="valEmf">0.00 V</div>
+    </div>
+  </div>
+
+  <canvas id="waveCanvas" width="700" height="220"></canvas>
+
+  <div class="controls">
+    <button id="btnPlay">Jeda</button>
+    <button id="btnReset" class="secondary">Reset 0°</button>
+  </div>
+
+  <div class="speed-row">
+    <button class="speed-btn" data-speed="0.25">0.25x</button>
+    <button class="speed-btn" data-speed="0.5">0.5x</button>
+    <button class="speed-btn active" data-speed="1">1x</button>
+    <button class="speed-btn" data-speed="2">2x</button>
+  </div>
+
+  <div class="slider-group">
+    <div class="slider-header"><span>Sudut Rotor Magnet (θ)</span><span id="lblAngle">0°</span></div>
+    <input type="range" id="sliderAngle" min="0" max="720" value="0">
+  </div>
+
+  <div class="slider-group">
+    <div class="slider-header"><span>Jumlah Lilitan Stator (N)</span><span id="lblTurns">50</span></div>
+    <input type="range" id="sliderTurns" min="10" max="150" value="50">
+  </div>
+
+  <div class="slider-group">
+    <div class="slider-header"><span>Kecepatan Sudut (ω)</span><span id="lblOmega">2.0 rad/s</span></div>
+    <input type="range" id="sliderOmega" min="0.5" max="5" step="0.5" value="2">
+  </div>
+
+  <div class="note" id="conceptNote"></div>
+
+<script>
+let angleDeg = 0;
+let isPlaying = true;
+let animSpeed = 1.0;
+let turns = 50;
+let B = 0.5;
+let A = 0.04;
+let omega = 2.0;
+
+const btnPlay = document.getElementById('btnPlay');
+const btnReset = document.getElementById('btnReset');
+const speedButtons = document.querySelectorAll('.speed-btn');
+const sliderAngle = document.getElementById('sliderAngle');
+const sliderTurns = document.getElementById('sliderTurns');
+const sliderOmega = document.getElementById('sliderOmega');
+const waveCanvas = document.getElementById('waveCanvas');
+const wCtx = waveCanvas.getContext('2d');
+const bulbBadge = document.getElementById('bulbBadge');
+
+btnPlay.onclick = () => {
+  isPlaying = !isPlaying;
+  btnPlay.textContent = isPlaying ? 'Jeda' : 'Putar';
+};
+btnReset.onclick = () => {
+  angleDeg = 0;
+  sliderAngle.value = 0;
+};
+speedButtons.forEach(btn => {
+  btn.onclick = () => {
+    animSpeed = parseFloat(btn.dataset.speed);
+    speedButtons.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (!isPlaying) {
+      isPlaying = true;
+      btnPlay.textContent = 'Jeda';
+    }
+  };
+});
+sliderAngle.oninput = (e) => {
+  isPlaying = false;
+  btnPlay.textContent = 'Putar';
+  angleDeg = parseFloat(e.target.value);
+};
+sliderTurns.oninput = (e) => {
+  turns = parseInt(e.target.value);
+  document.getElementById('lblTurns').textContent = turns;
+};
+sliderOmega.oninput = (e) => {
+  omega = parseFloat(e.target.value);
+  document.getElementById('lblOmega').textContent = omega.toFixed(1) + ' rad/s';
+};
+
+function getNote(deg) {
+  const n = ((deg % 360) + 360) % 360;
+  if (n < 15 || n >= 345) return "θ = 0° / 360°: Rotor magnet (N–S) berorientasi tegak lurus bidang stator kumparan. Fluks menembus stator maksimum (+Φ_max), EMF = 0 V sehingga lampu padam.";
+  if (n >= 75 && n <= 105) return "θ = 90°: Rotor magnet berputar sejajar bidang stator kumparan. Fluks melalui stator = 0 Wb, laju perubahan fluks puncak sehingga EMF positif maksimum (+e₀) dan lampu terang penuh.";
+  if (n >= 165 && n <= 195) return "θ = 180°: Kutub magnet berbalik arah (tegak lurus stator). Fluks negatif maksimum (-Φ_max), EMF = 0 V sehingga lampu padam sebelum arah arus berbalik.";
+  if (n >= 255 && n <= 285) return "θ = 270°: Rotor magnet sejajar bidang stator kumparan. Fluks = 0 Wb, EMF negatif maksimum (-e₀) dengan arah arus berlawanan dan lampu terang penuh.";
+  return "Rotor magnet (N–S) berputar sehingga medan magnet yang menembus stator kumparan diam terus berubah dan menginduksi GGL bolak-balik e = NBAω sin θ.";
+}
+
+// --- SETUP THREE.JS 3D ---
+const container = document.getElementById('scene3d');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x111d3a);
+
+const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+let camYaw = 0.58, camPitch = 0.38, camDist = 9.8;
+function updateCameraPos() {
+  camera.position.x = camDist * Math.cos(camPitch) * Math.sin(camYaw);
+  camera.position.y = camDist * Math.sin(camPitch);
+  camera.position.z = camDist * Math.cos(camPitch) * Math.cos(camYaw);
+  camera.lookAt(0, 0, 0.8);
+}
+updateCameraPos();
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+dirLight.position.set(5, 8, 6);
+scene.add(dirLight);
+
+// 1. ROTOR = MAGNET (N Merah & S Biru) berputar pada poros sumbu-Z
+const magnetRotor = new THREE.Group();
+magnetRotor.position.set(0, 0, 0);
+scene.add(magnetRotor);
+
+// Poros rotor (sejajar sumbu-Z)
+const shaftGeo = new THREE.CylinderGeometry(0.08, 0.08, 4.2, 16);
+shaftGeo.rotateX(Math.PI / 2);
+const shaft = new THREE.Mesh(shaftGeo, new THREE.MeshStandardMaterial({ color: 0xadb5bd, metalness: 0.7, roughness: 0.3 }));
+shaft.position.set(0, 0, 0.9);
+magnetRotor.add(shaft);
+
+// Kutub Utara (N) & Kutub Selatan (S) di rotor
+// Saat θ = 0°, garis medan dari N ke S sejajar sumbu-X (tegak lurus bidang stator kumparan di bidang YZ)
+const poleGeo = new THREE.BoxGeometry(1.05, 1.3, 1.8);
+const northMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.4 });
+const southMat = new THREE.MeshStandardMaterial({ color: 0x457b9d, roughness: 0.4 });
+const northPole = new THREE.Mesh(poleGeo, northMat);
+const southPole = new THREE.Mesh(poleGeo, southMat);
+northPole.position.set(-1.15, 0, 0);
+southPole.position.set(1.15, 0, 0);
+magnetRotor.add(northPole, southPole);
+
+// Garis medan magnet B yang ikut berputar bersama rotor magnet
+for (let y = -0.42; y <= 0.42; y += 0.42) {
+  for (let z = -0.5; z <= 0.5; z += 0.5) {
+    const lineGeo = new THREE.CylinderGeometry(0.018, 0.018, 1.5, 8);
+    lineGeo.rotateZ(Math.PI / 2);
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0x4ea8de, transparent: true, opacity: 0.45 });
+    const line = new THREE.Mesh(lineGeo, lineMat);
+    line.position.set(0, y, z);
+    magnetRotor.add(line);
+  }
+}
+
+// 2. STATOR = KUMPARAN DIAM mengelilingi rotor magnet (tidak ikut berputar)
+const statorGroup = new THREE.Group();
+statorGroup.position.set(0, 0, 0);
+scene.add(statorGroup);
+
+const coilMat = new THREE.MeshStandardMaterial({ color: 0xffb703, metalness: 0.5, roughness: 0.3 });
+const topCoil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.1), coilMat);
+topCoil.position.set(0, 1.85, 0);
+const botCoil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.1), coilMat);
+botCoil.position.set(0, -1.85, 0);
+const frontCoil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.84, 0.14), coilMat);
+frontCoil.position.set(0, 0, 1.05);
+const backCoil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.84, 0.14), coilMat);
+backCoil.position.set(0, 0, -1.05);
+statorGroup.add(topCoil, botCoil, frontCoil, backCoil);
+
+// Terminal kabel statis dari stator kumparan langsung ke lampu beban (tanpa slip ring putar karena stator diam)
+const wireMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, metalness: 0.5, roughness: 0.4 });
+const wireTop = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.2, 8), wireMat);
+wireTop.rotation.x = Math.PI / 2;
+wireTop.position.set(0, 1.85, 2.15);
+const wireBot = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.2, 8), wireMat);
+wireBot.rotation.x = Math.PI / 2;
+wireBot.position.set(0, -1.85, 2.15);
+statorGroup.add(wireTop, wireBot);
+
+// Lampu beban 3D terhubung ke stator kumparan
+const bulbMat = new THREE.MeshStandardMaterial({
+  color: 0x3a3f4b,
+  emissive: 0xffb703,
+  emissiveIntensity: 0.0,
+  roughness: 0.25
+});
+const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.48, 24, 24), bulbMat);
+bulb.position.set(0, 0, 3.4);
+scene.add(bulb);
+
+const haloMat = new THREE.MeshBasicMaterial({
+  color: 0xffd166,
+  transparent: true,
+  opacity: 0.0,
+  depthWrite: false
+});
+const halo = new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 24), haloMat);
+halo.position.copy(bulb.position);
+scene.add(halo);
+
+const bulbLight = new THREE.PointLight(0xffd166, 0, 6);
+bulbLight.position.copy(bulb.position);
+scene.add(bulbLight);
+
+// Sentuhan / drag untuk rotasi kamera 3D
+let isDragging = false, prevX = 0, prevY = 0;
+container.addEventListener('pointerdown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; });
+window.addEventListener('pointerup', () => { isDragging = false; });
+window.addEventListener('pointermove', e => {
+  if (!isDragging) return;
+  const dx = e.clientX - prevX;
+  const dy = e.clientY - prevY;
+  prevX = e.clientX; prevY = e.clientY;
+  camYaw -= dx * 0.01;
+  camPitch = Math.max(-1.1, Math.min(1.2, camPitch + dy * 0.01));
+  updateCameraPos();
+});
+
+window.addEventListener('resize', () => {
+  if (!container.clientWidth) return;
+  camera.aspect = container.clientWidth / container.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container.clientWidth, container.clientHeight);
+});
+
+function drawWaveform(currentDeg) {
+  const w = waveCanvas.width, h = waveCanvas.height;
+  const midY = h / 2, ampY = h * 0.38;
+  wCtx.clearRect(0, 0, w, h);
+
+  wCtx.strokeStyle = 'rgba(255,255,255,0.2)';
+  wCtx.lineWidth = 2;
+  wCtx.beginPath(); wCtx.moveTo(0, midY); wCtx.lineTo(w, midY); wCtx.stroke();
+
+  wCtx.strokeStyle = '#4ea8de';
+  wCtx.lineWidth = 3.5;
+  wCtx.beginPath();
+  for (let d = 0; d <= currentDeg; d += 3) {
+    const x = (d / 720) * w;
+    const y = midY - Math.cos(d * Math.PI / 180) * ampY;
+    d === 0 ? wCtx.moveTo(x, y) : wCtx.lineTo(x, y);
+  }
+  wCtx.stroke();
+
+  wCtx.strokeStyle = '#ffb703';
+  wCtx.lineWidth = 3.5;
+  wCtx.beginPath();
+  for (let d = 0; d <= currentDeg; d += 3) {
+    const x = (d / 720) * w;
+    const y = midY - Math.sin(d * Math.PI / 180) * ampY;
+    d === 0 ? wCtx.moveTo(x, y) : wCtx.lineTo(x, y);
+  }
+  wCtx.stroke();
+
+  wCtx.font = 'bold 13px sans-serif';
+  wCtx.fillStyle = '#4ea8de'; wCtx.fillText('— Fluks (Φ)', 12, 20);
+  wCtx.fillStyle = '#ffb703'; wCtx.fillText('— EMF (e)', 110, 20);
+}
+
+function loop() {
+  if (isPlaying) {
+    angleDeg = (angleDeg + omega * 1.2 * animSpeed) % 720;
+    sliderAngle.value = Math.round(angleDeg);
+  }
+  const rad = angleDeg * Math.PI / 180;
+  const maxFlux = B * A;
+  const maxEmf = turns * B * A * omega;
+  const flux = maxFlux * Math.cos(rad);
+  const emf = maxEmf * Math.sin(rad);
+
+  const brightness = Math.abs(Math.sin(rad));
+  const curve = Math.pow(brightness, 1.25);
+
+  // Rotor magnet berputar, stator kumparan tetap diam
+  magnetRotor.rotation.z = rad;
+
+  bulbMat.color.lerpColors(new THREE.Color(0x3a3f4b), new THREE.Color(0xfff3b0), curve);
+  bulbMat.emissiveIntensity = curve * 2.8;
+  haloMat.opacity = curve * 0.42;
+  const haloScale = 0.85 + curve * 0.55;
+  halo.scale.set(haloScale, haloScale, haloScale);
+  bulbLight.intensity = curve * 4.5;
+
+  const normDeg = ((angleDeg % 360) + 360) % 360;
+  const posLabel = (normDeg < 20 || normDeg > 340 || Math.abs(normDeg - 180) < 20)
+    ? "Tegak Lurus Stator (Φ maks, e=0)"
+    : (Math.abs(normDeg - 90) < 20 || Math.abs(normDeg - 270) < 20)
+      ? "Sejajar Stator (Φ=0, e maks)"
+      : "Memotong Stator";
+  const pct = Math.round(brightness * 100);
+  const polarity = emf > 0.01 ? " (+)" : (emf < -0.01 ? " (-)" : "");
+  bulbBadge.textContent = (pct < 3 ? "Lampu: Padam (0%)" : `Lampu: Terang ${pct}%${polarity}`) + ` • ${posLabel}`;
+
+  document.getElementById('valAngle').textContent = Math.round(angleDeg) + '°';
+  document.getElementById('lblAngle').textContent = Math.round(angleDeg) + '°';
+  document.getElementById('valFlux').textContent = (flux >= 0 ? '+' : '') + flux.toFixed(3) + ' Wb';
+  document.getElementById('valEmf').textContent = (emf >= 0 ? '+' : '') + emf.toFixed(2) + ' V';
+  document.getElementById('conceptNote').textContent = getNote(angleDeg);
+
+  drawWaveform(angleDeg);
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
